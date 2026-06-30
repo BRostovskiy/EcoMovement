@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_USER: evcp
+      POSTGRES_PASSWORD: evcp
+      POSTGRES_DB: evcp
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evcp -d evcp"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  migrate:
+    image: migrate/migrate:v4.18.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    command:
+      - "-path"
+      - "/migrations"
+      - "-database"
+      - "postgres://evcp:evcp@postgres:5432/evcp?sslmode=disable"
+      - "up"
+
+  api:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_DRIVER: postgres
+      DB_DSN: postgres://evcp:evcp@postgres:5432/evcp?sslmode=disable
+      HTTP_ADDR: ":8080"
+      LOG_FORMAT: json
+      LOG_LEVEL: info
+    ports: ["8080:8080"]
+
+volumes:
+  pgdata: {}

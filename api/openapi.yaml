@@ -1,0 +1,157 @@
+openapi: 3.0.3
+info:
+  title: EV Charge Point API
+  version: 0.1.0
+  description: |
+    Manage and query Electric Vehicle charge points: create (idempotent on the
+    optional `external_id`), fetch by id, and radius search.
+servers:
+  - url: http://localhost:8080
+    description: Local development
+paths:
+  /chargepoints:
+    post:
+      summary: Create a charge point
+      operationId: createChargePoint
+      description: |
+        Idempotent on `external_id` (first-write-wins): repeating a create with
+        the same external_id returns the existing resource unchanged — never a
+        409, so existence is not observable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChargePointInput" }
+      responses:
+        "201":
+          description: Created (or the existing resource for a repeated external_id).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChargePoint" }
+        "400":
+          description: Invalid body or failed validation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Unexpected internal error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /chargepoints/{id}:
+    get:
+      summary: Fetch a charge point by id
+      operationId: getChargePoint
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Charge-point UUID.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChargePoint" }
+        "400":
+          description: id is not a valid UUID.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No charge point with this id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Unexpected internal error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /chargepoints/nearby:
+    get:
+      summary: Find charge points within a radius
+      operationId: nearbyChargePoints
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number, format: double, minimum: -90, maximum: 90 } }
+        - { name: lon, in: query, required: true, schema: { type: number, format: double, minimum: -180, maximum: 180 } }
+        - { name: radius, in: query, required: true, description: "Search radius in kilometres (> 0).", schema: { type: number, format: double, exclusiveMinimum: true, minimum: 0 } }
+      responses:
+        "200":
+          description: Matches, nearest first. Empty array when none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ChargePoint" }
+        "400":
+          description: Missing, non-numeric, or out-of-range parameter.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Unexpected internal error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        "200": { description: Alive }
+  /metrics:
+    get:
+      summary: Prometheus metrics exposition
+      responses:
+        "200":
+          description: Prometheus exposition.
+          content:
+            text/plain: {}
+components:
+  schemas:
+    Location:
+      type: object
+      required: [latitude, longitude]
+      properties:
+        latitude: { type: number, format: double, minimum: -90, maximum: 90 }
+        longitude: { type: number, format: double, minimum: -180, maximum: 180 }
+    Status:
+      type: string
+      enum: [AVAILABLE, OCCUPIED, OFFLINE]
+    ChargePointInput:
+      type: object
+      required: [name, location]
+      properties:
+        external_id:
+          type: string
+          nullable: true
+          description: Optional natural key; unique. When set, Create is idempotent on it.
+        name: { type: string, example: "Aldi Düsseldorf" }
+        location: { $ref: "#/components/schemas/Location" }
+        status:
+          allOf: [{ $ref: "#/components/schemas/Status" }]
+          description: Defaults to AVAILABLE when omitted.
+    ChargePoint:
+      type: object
+      required: [id, name, location, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        external_id: { type: string, nullable: true }
+        name: { type: string }
+        location: { $ref: "#/components/schemas/Location" }
+        status: { $ref: "#/components/schemas/Status" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        distance_km:
+          type: number
+          format: double
+          nullable: true
+          description: Great-circle distance to the search centre; only on /nearby.
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: "not_found" }
+        message: { type: string, example: "charge point not found" }
+        request_id: { type: string, nullable: true }
